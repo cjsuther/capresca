@@ -104,7 +104,7 @@ describe("step-up en el cliente HTTP", () => {
   });
 
   it("sin 2FA (líneas de crédito): el modal recibe el mensaje del gateway para activarlo y no repite", async () => {
-    const detail = "Para publicar, editar o borrar líneas de crédito tenés que activar el doble factor.";
+    const detail = "Para crear, publicar, reactivar, editar o borrar líneas de crédito tenés que activar el doble factor.";
     srv = servidor([{ status: 403, data: { code: "2fa_requerido", operacion: "Publicar una línea de crédito", detail } }]);
     const op = api.post("/creditos/productos/p1/publicar", {}, { operacion: "Publicar la línea de crédito Personal (CP-1)" });
     await waitFor(() => expect(useStepUpStore.getState().pedido).not.toBeNull());

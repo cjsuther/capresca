@@ -50,7 +50,7 @@ export default function LineasCreditoPage() {
     delete payload.id;
     try {
       if (editId) await creditos.editarLinea(editId, payload, `Editar la línea de crédito ${form.nombre || editId}`);
-      else await creditos.crearLinea(payload);
+      else await creditos.crearLinea(payload, "Crear una línea de crédito");
       nuevo(); cargar();
     } catch (err) { setError(err.message); }
   }

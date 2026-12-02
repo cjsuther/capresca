@@ -232,15 +232,22 @@ Listar y ver no piden nada.
 
 | Operación | Ruta | Mensaje sin 2FA |
 |---|---|---|
-| Publicar una línea | `POST /api/creditos/productos/{id}/publicar` y `/publicar-directo` | *"Para publicar, editar o borrar líneas de crédito tenés que activar el doble factor."* |
+| Crear una línea (también duplicar o derivar) | `POST /api/creditos/productos`, `POST /api/creditos/admin/lineas` | *"Para crear, publicar, reactivar, editar o borrar líneas de crédito tenés que activar el doble factor."* |
+| Publicar una línea | `POST /api/creditos/productos/{id}/publicar` y `/publicar-directo` | ídem |
+| Reactivar una línea retirada (vuelve a publicarse) | `POST /api/creditos/productos/{id}/reactivar` | ídem |
 | Editar una línea | `PUT /api/creditos/productos/{id}/(config\|disponibilidad\|requisitos)`, `PUT /api/creditos/admin/lineas/{id}` | ídem |
 | Borrar una línea (o su versión en borrador) | `DELETE /api/creditos/productos/{id}` | ídem |
 | Enviar un lote a Interbanking | `POST /api/tesoreria/lotes/{id}/enviar` | *"Para enviar lotes a Interbanking tenés que activar el doble factor."* |
 
-- Publicar tiene ruta propia en Créditos: `POST /productos/{id}/estado` con `accion=publicar` responde 409
-  (el gateway decide por ruta; si no, por `/estado` se salteaba el doble factor).
-- El modal dice qué se autoriza (*"Publicar la línea de crédito Personal (LP-PERS-01)"*, *"Enviar el lote
-  LOT-2026-00012 a Interbanking"*): la pantalla lo pasa en la config del request (`operacion`, ver
+- Publicar y reactivar tienen ruta propia en Créditos: `POST /productos/{id}/estado` con
+  `accion=publicar|reactivar` responde 409 (el gateway decide por ruta; si no, por `/estado` se salteaba el
+  doble factor). Enviar a revisión, aprobar, rechazar y retirar siguen por `/estado`, sin código.
+- **Cuatro-ojos** (regla LINEA activa): el código lo pide la publicación final (`/publicar`, quien aprobó),
+  no el envío a revisión. La pantalla lo sabe por `cuatroOjos` del catálogo y manda a revisión por `/estado`;
+  si hay cambios sin guardar, guardarlos es *editar* la línea y eso sí pide el código. No abre hueco:
+  `/estado` no publica, y `publicar-directo` (que publica si el cuatro-ojos está apagado) sigue con código.
+- El modal dice qué se autoriza (*"Publicar la línea de crédito Personal (LP-PERS-01)"*, *"Reactivar la
+  línea de crédito …"*, *"Crear una línea de crédito"*, *"Enviar el lote LOT-2026-00012 a Interbanking"*): la pantalla lo pasa en la config del request (`operacion`, ver
   `frontend/src/api/client.js`); si no, el texto genérico del gateway.
 - **Auditoría**: el evento del gateway de cada operación con regla de step-up lleva en `descripcion`
   *"Autorizado con doble factor (step-up): …"* (el usuario del evento es quien lo autorizó: el token sólo vale
