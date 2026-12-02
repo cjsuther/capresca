@@ -72,7 +72,7 @@ class ConfigIn(BaseModel):
 
 
 class AccionIn(BaseModel):
-    accion: str  # revisar | aprobar | rechazar | retirar | reactivar (publicar: POST /{id}/publicar)
+    accion: str  # revisar | aprobar | rechazar | retirar (publicar/reactivar: POST /{id}/publicar|reactivar)
 
 
 class CrearIn(BaseModel):
@@ -543,7 +543,21 @@ def catalogo(db: Session = Depends(get_db), user: models.Usuario = Depends(get_c
     calc_map = _calc_codigo_por_version(db)
     prods = db.query(m.PPProducto).all()
     items = sorted((_serial(db, p, calc_map) for p in prods), key=lambda x: x["nombre"])
-    return {"items": items, "total": len(items), "permisos": _caps(db, user), "usuario": user.username}
+    return {"items": items, "total": len(items), "permisos": _caps(db, user), "usuario": user.username,
+            "cuatroOjos": _cuatro_ojos(db)}
+
+
+def _cuatro_ojos(db: Session) -> bool | None:
+    """¿Está activa la regla de aprobación LINEA? La pantalla lo usa para mandar a revisión por /estado
+    (sin doble factor: no publica nada) en vez de por publicar-directo. None si Configuraciones no
+    responde: la pantalla sigue por publicar-directo, que decide en el momento."""
+    from app.core.configuraciones import ConfiguracionNoDisponible
+    from app.services import workflow as wf
+    try:
+        r = wf.regla(db, "LINEA")
+    except (ConfiguracionNoDisponible, HTTPException):
+        return None
+    return bool(r and r.activo)
 
 
 @router.get("/_familias")
@@ -1090,10 +1104,11 @@ def borrar(producto_id: str, db: Session = Depends(get_db),
 @router.post("/{producto_id}/estado")
 def cambiar_estado(producto_id: str, data: AccionIn, db: Session = Depends(get_db),
                    user: models.Usuario = Depends(get_current_user)):
-    if data.accion == "publicar":
-        # Publicar tiene su propia ruta (POST /{id}/publicar): el gateway le exige el doble factor
-        # (step-up) mirando sólo la ruta. Por /estado no se publica, así no hay forma de saltearlo.
-        raise HTTPException(409, "Para publicar usá POST /api/creditos/productos/{id}/publicar.")
+    if data.accion in ("publicar", "reactivar"):
+        # Publicar y reactivar (vuelve a publicar una versión retirada) tienen su propia ruta
+        # (POST /{id}/publicar|reactivar): el gateway les exige el doble factor (step-up) mirando sólo la
+        # ruta. Por /estado no se hacen, así no hay forma de saltearlo.
+        raise HTTPException(409, f"Para {data.accion} usá POST /api/creditos/productos/{{id}}/{data.accion}.")
     return _cambiar_estado(producto_id, data.accion, db, user)
 
 
@@ -1172,6 +1187,14 @@ def publicar(producto_id: str, db: Session = Depends(get_db),
     gateway le exija el doble factor por ruta, igual que a editar (PUT config/disponibilidad/requisitos)
     y borrar (DELETE)."""
     return _cambiar_estado(producto_id, "publicar", db, user)
+
+
+@router.post("/{producto_id}/reactivar")
+def reactivar(producto_id: str, db: Session = Depends(get_db),
+              user: models.Usuario = Depends(get_current_user)):
+    """Reactiva la versión RETIRADA (vuelve a publicarse). Ruta propia, como publicar, para que el gateway
+    le exija el doble factor por ruta."""
+    return _cambiar_estado(producto_id, "reactivar", db, user)
 
 
 @router.post("/{producto_id}/publicar-directo")

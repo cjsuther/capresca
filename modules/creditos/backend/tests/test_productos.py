@@ -259,7 +259,63 @@ def test_retirar_y_reactivar(client):
     jub = next(p for p in client.get("/api/creditos/productos", headers=h).json()["items"] if p["codigo"] == "LP-JUB-01")
     pid = jub["id"]
     assert client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": "retirar"}).json()["estado"] == "RETIRADO"
-    assert client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": "reactivar"}).json()["estado"] == "PUBLICADO"
+    assert client.post(f"/api/creditos/productos/{pid}/reactivar", headers=h).json()["estado"] == "PUBLICADO"
+    from app.core.database import SessionLocal
+    from app import models_productos as m
+    with SessionLocal() as db:                                  # persistido de verdad
+        v = max(db.get(m.PPProducto, pid).versiones, key=lambda x: x.numero_version)
+        assert v.estado == "PUBLICADO" and v.vigente_hasta is None
+
+
+def test_reactivar_solo_por_su_ruta_propia(client):
+    """Step-up: reactivar vuelve a publicar una versión retirada; el gateway le exige el doble factor por la
+    RUTA (POST /{id}/reactivar). /estado con accion=reactivar se rechaza para que no se saltee."""
+    h, hcred = _auth(client), _auth(client, *CRED)
+    pid = next(p for p in client.get("/api/creditos/productos", headers=h).json()["items"]
+               if p["codigo"] == "LP-JUB-01")["id"]
+    assert client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": "retirar"}).status_code == 200
+    r = client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": "reactivar"})
+    assert r.status_code == 409 and "/reactivar" in r.json()["detail"]
+    assert client.post(f"/api/creditos/productos/{pid}/reactivar", headers=hcred).status_code == 403   # sólo aprobador
+    from app.core.database import SessionLocal
+    from app import models_productos as m
+    with SessionLocal() as db:                                  # sigue retirada
+        assert max(db.get(m.PPProducto, pid).versiones, key=lambda x: x.numero_version).estado == "RETIRADO"
+    assert client.post(f"/api/creditos/productos/{pid}/reactivar", headers=h).json()["estado"] == "PUBLICADO"
+
+
+def test_catalogo_informa_si_el_cuatro_ojos_esta_activo(client):
+    """La pantalla manda a revisión por /estado (sin doble factor: no publica) cuando el cuatro-ojos está
+    activo; publicar-directo (que sí puede publicar) queda para cuando está apagado."""
+    h = _auth(client)
+    assert client.get("/api/creditos/productos", headers=h).json()["cuatroOjos"] is False
+    _activar_wf("LINEA")
+    assert client.get("/api/creditos/productos", headers=h).json()["cuatroOjos"] is True
+
+
+def test_catalogo_sin_configuraciones_no_se_cae(client, monkeypatch):
+    from app.core.configuraciones import ConfiguracionNoDisponible
+    from app.services import workflow as wf
+
+    def _caido(db, objeto):
+        raise ConfiguracionNoDisponible("x")
+    monkeypatch.setattr(wf, "regla", _caido)
+    r = client.get("/api/creditos/productos", headers=_auth(client))
+    assert r.status_code == 200 and r.json()["cuatroOjos"] is None
+
+
+def test_con_cuatro_ojos_publicar_directo_solo_manda_a_revision(client):
+    """Con el cuatro-ojos activo nada publica sin pasar por POST /{id}/publicar (con doble factor): ni
+    publicar-directo ni la aprobación final por /estado."""
+    _activar_wf("LINEA")
+    hcred, hadmin = _auth(client, *CRED), _auth(client)
+    pid = client.post("/api/creditos/productos", headers=hcred, json={"nombre": "CuatroOjosDirecto"}).json()["id"]
+    r = client.post(f"/api/creditos/productos/{pid}/publicar-directo", headers=hcred).json()
+    assert r["needs_approval"] is True and r["producto"]["estado"] == "EN_REVISION"
+    r = client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "aprobar"})
+    assert r.json()["estado"] == "APROBADO"                    # aprobado, todavía NO publicado
+    r = client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin)
+    assert r.json()["estado"] == "PUBLICADO"
 
 
 def test_herencia_deriva_de_padre(client):
