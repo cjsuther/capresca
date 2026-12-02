@@ -10,6 +10,8 @@ const api = axios.create({
 // Respuestas del gateway que piden el doble factor para una operación sensible.
 export const CODIGOS_STEP_UP = ["step_up_requerido", "2fa_requerido"];
 
+// Una operación con step-up puede pasar en la config `operacion: "Qué se autoriza"` para el modal.
+
 // Inyectar token en cada request (y el de step-up, si hay uno vigente, en las que modifican algo)
 api.interceptors.request.use((config) => {
   const token = useAuthStore.getState().token;
@@ -31,7 +33,11 @@ api.interceptors.response.use(
     // Step-up: abrir el modal del código y, si lo confirma, repetir la operación una sola vez.
     if (response?.status === 403 && CODIGOS_STEP_UP.includes(response.data?.code) && config && !config._stepUp) {
       try {
-        const token = await useStepUpStore.getState().solicitar(response.data);
+        // `operacion` en la config del request: el texto puntual para el modal ("Publicar la línea de
+        // crédito X", "Enviar el lote N a Interbanking"); si no viene, el genérico del gateway.
+        const token = await useStepUpStore.getState().solicitar({
+          ...response.data, operacion: config.operacion || response.data.operacion,
+        });
         config._stepUp = true;
         config.headers["X-2FA-Token"] = token;
         return await api.request(config);

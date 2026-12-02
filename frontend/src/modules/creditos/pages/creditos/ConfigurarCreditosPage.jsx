@@ -116,6 +116,9 @@ export default function ConfigurarCreditosPage() {
     componentes: p.componentes.map((c) => ({ codigo: c.codigo, activo: c.activo, config: c.config, heredado: !!c.heredado })),
   });
 
+  // Lo que ve el usuario en el modal del doble factor: "Publicar la línea de crédito Personal (LP-PERS-01)".
+  const opLinea = (verbo, p) => `${verbo} la línea de crédito ${p?.nombre || ""}${p?.codigo ? ` (${p.codigo})` : ""}`.trim();
+
   const conError = (fn) => async (...args) => {
     setError(""); setOk("");
     try { await fn(...args); } catch (e) { setError(e.message); }
@@ -129,20 +132,22 @@ export default function ConfigurarCreditosPage() {
     creditos.ppSimListar(p.id).then((d) => setSims(d.items)).catch(() => {});
   }
 
-  const reheredarCfg = conError(async () => upsert(await creditos.ppGuardarConfig(activo.id, payload({ ...activo, cfgHeredada: true }))));
+  const reheredarCfg = conError(async () => upsert(await creditos.ppGuardarConfig(activo.id,
+    payload({ ...activo, cfgHeredada: true }), opLinea("Editar", activo))));
   const reheredarComp = conError(async (cod) => upsert(await creditos.ppGuardarConfig(activo.id,
-    payload({ ...activo, componentes: activo.componentes.map((c) => (c.codigo === cod ? { ...c, heredado: true } : c)) }))));
+    payload({ ...activo, componentes: activo.componentes.map((c) => (c.codigo === cod ? { ...c, heredado: true } : c)) }),
+    opLinea("Editar", activo))));
   const guardarBorrador = conError(async () => {
-    upsert(await creditos.ppGuardarConfig(activo.id, payload(activo)));
+    upsert(await creditos.ppGuardarConfig(activo.id, payload(activo), opLinea("Editar", activo)));
     setOk("Borrador guardado.");
   });
-  const publicar = conError(async () => upsert(await creditos.ppEstado(activo.id, "publicar")));
+  const publicar = conError(async () => upsert(await creditos.ppPublicar(activo.id, opLinea("Publicar", activo))));
   const aprobar = conError(async () => upsert(await creditos.ppEstado(activo.id, "aprobar")));
   const rechazar = conError(async () => upsert(await creditos.ppEstado(activo.id, "rechazar")));
   const reactivar = conError(async (p) => upsert(await creditos.ppEstado(p.id, "reactivar")));
   const retirar = conError(async (p) => { upsert(await creditos.ppEstado(p.id, "retirar")); setConfirmando(null); });
   const borrar = conError(async (p) => {
-    await creditos.ppBorrar(p.id);
+    await creditos.ppBorrar(p.id, opLinea("Borrar", p));
     const d = await creditos.ppCatalogo();
     setProductos(d.items);
     if (activoId === p.id) { setActivoId(null); setVista("catalogo"); }
@@ -157,12 +162,13 @@ export default function ConfigurarCreditosPage() {
     setSims((xs) => xs.filter((s) => s.id !== id));
   });
   const guardarDisponibilidad = conError(async () => {
-    upsert(await creditos.editarDisponibilidad(activo.id, { activo: true, ...comps.find((c) => c.codigo === sel).config }));
+    upsert(await creditos.editarDisponibilidad(activo.id, { activo: true, ...comps.find((c) => c.codigo === sel).config },
+      opLinea("Editar", activo)));
     setOk("Disponibilidad guardada (canales/segmentos).");
   });
   const guardarRequisitos = conError(async () => {
     const c = comps.find((x) => x.codigo === "REQUIREMENTS");
-    upsert(await creditos.editarRequisitos(activo.id, { activo: c.activo, ...c.config }));
+    upsert(await creditos.editarRequisitos(activo.id, { activo: c.activo, ...c.config }, opLinea("Editar", activo)));
     setOk("Documentación y datos guardados.");
   });
   const crearLinea = conError(async () => {
@@ -180,8 +186,10 @@ export default function ConfigurarCreditosPage() {
   });
   // Publicar en un paso (revisar→aprobar→publicar si el cuatro-ojos está apagado).
   const publicarCambios = conError(async () => {
-    if (activo.estado === "BORRADOR") await creditos.ppGuardarConfig(activo.id, payload(activo));
-    const r = await creditos.ppPublicarDirecto(activo.id);
+    // Un solo código de doble factor alcanza para los dos pasos (el token de step-up dura unos minutos).
+    const op = opLinea("Publicar", activo);
+    if (activo.estado === "BORRADOR") await creditos.ppGuardarConfig(activo.id, payload(activo), op);
+    const r = await creditos.ppPublicarDirecto(activo.id, op);
     if (r.producto) upsert(r.producto);
     setOk(r.needs_approval
       ? "Enviado a revisión: requiere la aprobación de otra persona (cuatro-ojos)."

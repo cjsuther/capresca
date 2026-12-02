@@ -36,13 +36,15 @@ function mensajeDeError(data, status) {
 }
 
 async function req(path, options = {}) {
-  const { method = "GET", body, headers } = options;
+  // `operacion`: texto del modal de doble factor si el gateway pide step-up (ver api/client.js).
+  const { method = "GET", body, headers, operacion } = options;
   try {
     const res = await api.request({
       url: `/creditos${path}`,
       method,
       data: body,
       headers: { "Content-Type": "application/json", ...headers },
+      ...(operacion ? { operacion } : {}),
     });
     return res.status === 204 ? null : res.data;
   } catch (e) {
@@ -126,11 +128,13 @@ export const creditos = {
   // Maestro de impuestos (Contabilidad)
   impuestos: (estado) => req(`/impuestos${estado ? `?estado=${estado}` : ""}`),
   indices: (estado) => req(`/indices${estado ? `?estado=${estado}` : ""}`),
-  ppGuardarConfig: (id, cfg) => req(`/productos/${id}/config`, { method: "PUT", body: JSON.stringify(cfg) }),
+  ppGuardarConfig: (id, cfg, operacion) => req(`/productos/${id}/config`, { method: "PUT", body: JSON.stringify(cfg), operacion }),
   ppNuevaVersion: (id) => req(`/productos/${id}/nueva-version`, { method: "POST" }),
-  ppPublicarDirecto: (id) => req(`/productos/${id}/publicar-directo`, { method: "POST" }),
+  ppPublicarDirecto: (id, operacion) => req(`/productos/${id}/publicar-directo`, { method: "POST", operacion }),
+  // Publicar tiene ruta propia (el gateway le exige doble factor); /estado no publica.
+  ppPublicar: (id, operacion) => req(`/productos/${id}/publicar`, { method: "POST", operacion }),
   ppEstado: (id, accion) => req(`/productos/${id}/estado`, { method: "POST", body: JSON.stringify({ accion }) }),
-  ppBorrar: (id) => req(`/productos/${id}`, { method: "DELETE" }),
+  ppBorrar: (id, operacion) => req(`/productos/${id}`, { method: "DELETE", operacion }),
   // Originación (Fase 5) y servicing (Fase 6)
   ppOferta: (ctx = {}) => {
     const q = new URLSearchParams();
@@ -242,8 +246,8 @@ export const creditos = {
   turnosGenerar: (payload) => req(`/creditos/turnos/generar`, { method: "POST", body: JSON.stringify(payload) }),
   turnoAsignar: (payload) => req(`/creditos/turnos/asignar`, { method: "POST", body: JSON.stringify(payload) }),
   verReciboPdf: (id) => abrirArchivo(`${API}/caja/recibos/${id}/pdf`),
-  editarDisponibilidad: (id, body) => req(`/productos/${id}/disponibilidad`, { method: "PUT", body: JSON.stringify(body) }),
-  editarRequisitos: (id, body) => req(`/productos/${id}/requisitos`, { method: "PUT", body: JSON.stringify(body) }),
+  editarDisponibilidad: (id, body, operacion) => req(`/productos/${id}/disponibilidad`, { method: "PUT", body: JSON.stringify(body), operacion }),
+  editarRequisitos: (id, body, operacion) => req(`/productos/${id}/requisitos`, { method: "PUT", body: JSON.stringify(body), operacion }),
   pendientesCobro: (fecha) => req(`/caja/pendientes-cobro?fecha_corte=${fecha}`),
   verPendientesPdf: (fecha) => abrirArchivo(`${API}/caja/pendientes-cobro/pdf?fecha_corte=${fecha}`),
   verCarteraPdf: () => abrirArchivo(`${API}/creditos/consultas/estadisticas/pdf`),
@@ -386,7 +390,7 @@ export const creditos = {
   // Utilidades / Tablas (ABM)
   adminLineas: () => req(`/admin/lineas`),
   crearLinea: (payload) => req(`/admin/lineas`, { method: "POST", body: JSON.stringify(payload) }),
-  editarLinea: (id, payload) => req(`/admin/lineas/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
+  editarLinea: (id, payload, operacion) => req(`/admin/lineas/${id}`, { method: "PUT", body: JSON.stringify(payload), operacion }),
   adminOrganismos: () => req(`/admin/organismos`),
   adminParametros: (ambito) => req(`/admin/parametros${ambito ? `?ambito=${encodeURIComponent(ambito)}` : ""}`),
   upsertParametro: (payload) => req(`/admin/parametros`, { method: "POST", body: JSON.stringify(payload) }),

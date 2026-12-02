@@ -418,7 +418,7 @@ export default function LotePage() {
                       mensaje={`Salen ${lote.cantidad} transferencia(s) por ${money(lote.total)} desde la cuenta ${
                         cuentaLegible(cuentas?.items.find((c) => c.account_number === cuentaElegida)) }.${
                         lote.envio_simulado ? "\n(Modo simulación: no se mueve dinero.)" : "\nEsta acción mueve dinero y no se puede deshacer."}`}
-                      onConfirmar={() => correr(() => enviarLote(lote.id, cuentaElegida), "Lote enviado.")} onCancelar={() => setDialogo(null)} />
+                      onConfirmar={() => correr(() => enviarLote(lote.id, cuentaElegida, `Enviar el lote ${lote.codigo} a Interbanking`), "Lote enviado.")} onCancelar={() => setDialogo(null)} />
       )}
       {dialogo?.tipo === "reintentarFallidos" && (
         <Confirmacion titulo="Reintentar los pagos fallidos" confirmar="Reintentar" ocupado={ocupado}

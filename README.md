@@ -226,6 +226,27 @@ cambios en Seguridad tenés que activar el doble factor."*, con el botón para a
 - Ojo al prenderlo: quien administre usuarios tiene que tener el 2FA activo antes, o no va a poder hacer
   cambios en Seguridad (puede activarlo él mismo desde el modal o desde su menú).
 
+**Líneas de crédito e Interbanking, siempre con 2FA.** Igual que Seguridad (`STEP_UP_SIEMPRE_2FA` en
+`stepup.py`): exigen step-up y, sin 2FA activo, se bloquean aunque `TOKENSERVER_STEPUP_SIN_2FA=permitir`.
+Listar y ver no piden nada.
+
+| Operación | Ruta | Mensaje sin 2FA |
+|---|---|---|
+| Publicar una línea | `POST /api/creditos/productos/{id}/publicar` y `/publicar-directo` | *"Para publicar, editar o borrar líneas de crédito tenés que activar el doble factor."* |
+| Editar una línea | `PUT /api/creditos/productos/{id}/(config\|disponibilidad\|requisitos)`, `PUT /api/creditos/admin/lineas/{id}` | ídem |
+| Borrar una línea (o su versión en borrador) | `DELETE /api/creditos/productos/{id}` | ídem |
+| Enviar un lote a Interbanking | `POST /api/tesoreria/lotes/{id}/enviar` | *"Para enviar lotes a Interbanking tenés que activar el doble factor."* |
+
+- Publicar tiene ruta propia en Créditos: `POST /productos/{id}/estado` con `accion=publicar` responde 409
+  (el gateway decide por ruta; si no, por `/estado` se salteaba el doble factor).
+- El modal dice qué se autoriza (*"Publicar la línea de crédito Personal (LP-PERS-01)"*, *"Enviar el lote
+  LOT-2026-00012 a Interbanking"*): la pantalla lo pasa en la config del request (`operacion`, ver
+  `frontend/src/api/client.js`); si no, el texto genérico del gateway.
+- **Auditoría**: el evento del gateway de cada operación con regla de step-up lleva en `descripcion`
+  *"Autorizado con doble factor (step-up): …"* (el usuario del evento es quien lo autorizó: el token sólo vale
+  para su sesión) o *"Sin doble factor (TOKENSERVER_STEPUP_SIN_2FA=permitir): …"*; los bloqueos por no tener
+  2FA quedan como intento rechazado (403).
+
 Login con 2FA: usuario y clave → `{"requires_2fa": true, "mfa_token": ...}` (token temporal de un solo uso,
 5 min, que sólo sirve para `POST /api/auth/2fa/login`) → código de 6 dígitos o de recuperación → sesión.
 Si el rol exige 2FA y el usuario no lo tiene, el login devuelve `requires_enrollment` y lo lleva a

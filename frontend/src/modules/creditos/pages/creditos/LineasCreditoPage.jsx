@@ -49,7 +49,7 @@ export default function LineasCreditoPage() {
     const payload = { ...form };
     delete payload.id;
     try {
-      if (editId) await creditos.editarLinea(editId, payload);
+      if (editId) await creditos.editarLinea(editId, payload, `Editar la línea de crédito ${form.nombre || editId}`);
       else await creditos.crearLinea(payload);
       nuevo(); cargar();
     } catch (err) { setError(err.message); }

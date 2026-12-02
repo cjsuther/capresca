@@ -9,7 +9,7 @@ import { useAuthStore } from "../../../../context/authStore";
 vi.mock("../../../../api/creditos", () => ({
   creditos: {
     ppCatalogo: vi.fn(), ppFamilias: vi.fn(), ppCrear: vi.fn(), ppGuardarConfig: vi.fn(),
-    ppEstado: vi.fn(), ppPublicarDirecto: vi.fn(), ppBorrar: vi.fn(), ppPreview: vi.fn(),
+    ppEstado: vi.fn(), ppPublicar: vi.fn(), ppPublicarDirecto: vi.fn(), ppBorrar: vi.fn(), ppPreview: vi.fn(),
     ppSimListar: vi.fn(), ppSimGuardar: vi.fn(), ppSimBorrar: vi.fn(), ppRaw: vi.fn(),
     ppVersiones: vi.fn(), impuestos: vi.fn(), indices: vi.fn(), ctoSegmentos: vi.fn(),
     editarDisponibilidad: vi.fn(), editarRequisitos: vi.fn(),
@@ -230,7 +230,7 @@ describe("Configurar Créditos · builder", () => {
     await u.click(await screen.findByRole("button", { name: /Guardar y seguir después/ }));
     await waitFor(() => expect(creditos.ppGuardarConfig).toHaveBeenCalledWith("p1", expect.objectContaining({
       sistema: "FRANCES", componentes: expect.any(Array),
-    })));
+    }), "Editar la línea de crédito Préstamo Personal (CP-1)"));     // texto del modal del doble factor
     expect(await screen.findByText("Borrador guardado.")).toBeInTheDocument();
   });
 
@@ -245,6 +245,22 @@ describe("Configurar Créditos · builder", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Publicar" })).toBeEnabled());
     await u.click(screen.getByRole("button", { name: "Publicar" }));
     expect(await screen.findByText(/requiere la aprobación de otra persona/)).toBeInTheDocument();
+    // El modal del doble factor dice qué se publica (también al guardar el borrador antes de publicar).
+    expect(creditos.ppGuardarConfig).toHaveBeenCalledWith("p1", expect.any(Object), "Publicar la línea de crédito Préstamo Personal (CP-1)");
+    expect(creditos.ppPublicarDirecto).toHaveBeenCalledWith("p1", "Publicar la línea de crédito Préstamo Personal (CP-1)");
+  });
+
+  it("borrar una línea manda el texto del modal del doble factor", async () => {
+    const u = userEvent.setup();
+    creditos.ppBorrar.mockResolvedValue({ ok: true, borro: "producto" });
+    render(<ConfigurarCreditosPage />);
+    await screen.findByRole("heading", { name: "Préstamo Personal" });
+
+    await u.click(screen.getByRole("button", { name: "Acciones de Préstamo Personal" }));
+    await u.click(screen.getByRole("menuitem", { name: "Borrar línea" }));
+    const dialogo = await screen.findByRole("dialog", { name: "Descartar la línea" });
+    await u.click(within(dialogo).getByRole("button", { name: "Borrar" }));
+    await waitFor(() => expect(creditos.ppBorrar).toHaveBeenCalledWith("p1", "Borrar la línea de crédito Préstamo Personal (CP-1)"));
   });
 
   it("una línea publicada se duplica como préstamo independiente", async () => {
@@ -283,7 +299,7 @@ describe("Configurar Créditos · builder", () => {
     await u.click(screen.getByRole("button", { name: "Guardar disponibilidad" }));
 
     await waitFor(() => expect(creditos.editarDisponibilidad).toHaveBeenCalledWith("p2",
-      expect.objectContaining({ activo: true, canales: ["SUCURSAL", "WEB"] })));
+      expect.objectContaining({ activo: true, canales: ["SUCURSAL", "WEB"] }), "Editar la línea de crédito Personal Publicado (CP-2)"));
   });
 
   it("la documentación y los datos se cargan aunque la línea esté publicada", async () => {
@@ -300,7 +316,7 @@ describe("Configurar Créditos · builder", () => {
     await u.click(screen.getByRole("button", { name: "Guardar documentación y datos" }));
 
     await waitFor(() => expect(creditos.editarRequisitos).toHaveBeenCalledWith("p2", expect.objectContaining({
-      activo: true, documentos: [expect.objectContaining({ codigo: "ORDEN_MEDICA", titulo: "Orden médica" })] })));
+      activo: true, documentos: [expect.objectContaining({ codigo: "ORDEN_MEDICA", titulo: "Orden médica" })] }), "Editar la línea de crédito Personal Publicado (CP-2)"));
   });
 
   it("el tope del crédito (% del sueldo) se configura por línea y se guarda", async () => {
@@ -316,7 +332,7 @@ describe("Configurar Créditos · builder", () => {
     await u.click(screen.getByRole("button", { name: "Guardar disponibilidad" }));
 
     await waitFor(() => expect(creditos.editarDisponibilidad).toHaveBeenCalledWith("p2",
-      expect.objectContaining({ afectacionMaxPct: 25 })));
+      expect.objectContaining({ afectacionMaxPct: 25 }), "Editar la línea de crédito Personal Publicado (CP-2)"));
   });
 
   it("la antigüedad mínima se declara en años y viaja en meses", async () => {
@@ -330,7 +346,7 @@ describe("Configurar Créditos · builder", () => {
     await u.click(screen.getByRole("button", { name: "Guardar disponibilidad" }));
 
     await waitFor(() => expect(creditos.editarDisponibilidad).toHaveBeenCalledWith("p2",
-      expect.objectContaining({ antiguedadMinMeses: 24 })));
+      expect.objectContaining({ antiguedadMinMeses: 24 }), "Editar la línea de crédito Personal Publicado (CP-2)"));
   });
 
   it("la línea decide si las cuotas pueden vencer después de la edad máxima", async () => {
@@ -346,7 +362,7 @@ describe("Configurar Créditos · builder", () => {
     await u.click(screen.getByRole("button", { name: "Guardar disponibilidad" }));
 
     await waitFor(() => expect(creditos.editarDisponibilidad).toHaveBeenCalledWith("p2",
-      expect.objectContaining({ permiteCuotasMasAllaEdadMax: false })));
+      expect.objectContaining({ permiteCuotasMasAllaEdadMax: false }), "Editar la línea de crédito Personal Publicado (CP-2)"));
   });
 
   it("la prueba en vivo muestra validaciones y cronograma", async () => {

@@ -69,7 +69,8 @@ describe("Líneas de crédito", () => {
     await u.click(screen.getByRole("button", { name: "Guardar cambios" }));
 
     await waitFor(() => expect(creditos.editarLinea).toHaveBeenCalledWith(12,
-      expect.objectContaining({ nombre: "PERSONAL", por_afecta: "35" })));
+      expect.objectContaining({ nombre: "PERSONAL", por_afecta: "35" }),
+      "Editar la línea de crédito PERSONAL"));            // texto del modal del doble factor
     expect(creditos.editarLinea.mock.calls[0][1].id).toBeUndefined();   // el id no viaja en el cuerpo
   });
 
