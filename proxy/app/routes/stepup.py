@@ -16,7 +16,8 @@ Sin token válido, el gateway responde 403 con un `code` que el frontend reconoc
 Qué pasa con quien NO tiene 2FA lo decide cada regla (`sin_2fa`): "bloquear", "permitir", o None =
 lo que diga `TOKENSERVER_STEPUP_SIN_2FA` (la transición: hoy "permitir"). El módulo de SEGURIDAD
 bloquea siempre: nadie cambia usuarios, roles, grupos, permisos ni contraseñas sin doble factor. Lo
-mismo publicar/editar/borrar líneas de crédito y enviar lotes a Interbanking (STEP_UP_SIEMPRE_2FA).
+mismo crear/publicar/reactivar/editar/borrar líneas de crédito y enviar lotes a Interbanking
+(STEP_UP_SIEMPRE_2FA).
 
 Auditoría: el evento del gateway de cada operación que pasó por una regla deja en `descripcion` si se
 autorizó con doble factor (step-up) o si pasó sin 2FA por la política "permitir"; el usuario es quien
@@ -140,13 +141,22 @@ SIN_STEP_UP: list[tuple[str, str]] = [
 #    TOKENSERVER_STEPUP_SIN_2FA diga "permitir" (decisión de negocio: líneas de crédito y envío a
 #    Interbanking no se hacen sin 2FA). (método, regex, descripción, mensaje para quien no tiene 2FA).
 #    Líneas de crédito = catálogo de Configurar Créditos (/productos) y la pantalla heredada
-#    (/admin/lineas). Publicar tiene ruta propia en Créditos (POST /productos/{id}/publicar): /estado
-#    con accion=publicar se rechaza allá, así no se puede saltear esta regla. ──
-MENSAJE_LINEAS_SIN_2FA = ("Para publicar, editar o borrar líneas de crédito tenés que activar el doble factor.")
+#    (/admin/lineas). Publicar y reactivar (vuelve a publicar una versión retirada) tienen ruta propia en
+#    Créditos (POST /productos/{id}/publicar|reactivar): /estado con accion=publicar|reactivar se rechaza
+#    allá, así no se puede saltear esta regla. Crear = alta (POST /productos, también duplicar o derivar)
+#    y alta en la pantalla heredada (POST /admin/lineas). ──
+MENSAJE_LINEAS_SIN_2FA = ("Para crear, publicar, reactivar, editar o borrar líneas de crédito tenés que activar "
+                          "el doble factor.")
 MENSAJE_INTERBANKING_SIN_2FA = "Para enviar lotes a Interbanking tenés que activar el doble factor."
 STEP_UP_SIEMPRE_2FA: list[tuple[str, str, str, str]] = [
+    ("POST",   r"^/api/creditos/productos$",
+     "Crear una línea de crédito", MENSAJE_LINEAS_SIN_2FA),
+    ("POST",   r"^/api/creditos/admin/lineas$",
+     "Crear una línea de crédito", MENSAJE_LINEAS_SIN_2FA),
     ("POST",   r"^/api/creditos/productos/[^/]+/(publicar|publicar-directo)$",
      "Publicar una línea de crédito", MENSAJE_LINEAS_SIN_2FA),
+    ("POST",   r"^/api/creditos/productos/[^/]+/reactivar$",
+     "Reactivar una línea de crédito", MENSAJE_LINEAS_SIN_2FA),
     ("PUT",    r"^/api/creditos/productos/[^/]+/(config|disponibilidad|requisitos)$",
      "Editar una línea de crédito", MENSAJE_LINEAS_SIN_2FA),
     ("DELETE", r"^/api/creditos/productos/[^/]+$",

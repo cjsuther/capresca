@@ -1,4 +1,4 @@
-"""Líneas de crédito (publicar, editar, borrar) y enviar un lote a Interbanking: exigen step-up y, como
+"""Líneas de crédito (crear, publicar, reactivar, editar, borrar) y enviar un lote a Interbanking: exigen step-up y, como
 Seguridad, sin 2FA se bloquean aunque TOKENSERVER_STEPUP_SIN_2FA diga "permitir". Listar y ver, no.
 Cada operación autorizada deja en la auditoría del gateway que se confirmó con doble factor."""
 import re
@@ -17,6 +17,9 @@ CREDITOS = {"creditos": ["creditos:read", "creditos:write"]}
 TESORERIA = {"tesoreria": ["lotes:read", "lotes:write", "lotes:enviar"]}
 
 PROTEGIDAS = [
+    ("POST",   "/api/creditos/productos",                             "Crear una línea de crédito",     MENSAJE_LINEAS_SIN_2FA),
+    ("POST",   "/api/creditos/admin/lineas",                          "Crear una línea de crédito",     MENSAJE_LINEAS_SIN_2FA),
+    ("POST",   "/api/creditos/productos/LP-PERS-01/reactivar",        "Reactivar una línea de crédito", MENSAJE_LINEAS_SIN_2FA),
     ("POST",   "/api/creditos/productos/LP-PERS-01/publicar",         "Publicar una línea de crédito",  MENSAJE_LINEAS_SIN_2FA),
     ("POST",   "/api/creditos/productos/LP-PERS-01/publicar-directo", "Publicar una línea de crédito",  MENSAJE_LINEAS_SIN_2FA),
     ("PUT",    "/api/creditos/productos/LP-PERS-01/config",           "Editar una línea de crédito",    MENSAJE_LINEAS_SIN_2FA),
@@ -58,12 +61,14 @@ def test_cada_regla_tiene_su_ejemplo():
     ("GET", "/api/creditos/productos"), ("GET", "/api/creditos/productos/LP-PERS-01/raw"),
     ("GET", "/api/creditos/productos/LP-PERS-01/versiones"), ("GET", "/api/creditos/admin/lineas"),
     ("GET", "/api/creditos/creditos/lineas"), ("GET", "/api/tesoreria/lotes/12"), ("GET", "/api/tesoreria/lotes"),
-    # Escrituras que no son publicar/editar/borrar una línea ni enviar el lote.
-    ("POST", "/api/creditos/productos"), ("POST", "/api/creditos/productos/preview"),
+    # Escrituras que no son crear/publicar/reactivar/editar/borrar una línea ni enviar el lote (enviar a
+    # revisión, aprobar, rechazar y retirar van por /estado; una nueva versión es un borrador que para regir
+    # se publica, con doble factor).
+    ("POST", "/api/creditos/productos/preview"), ("POST", "/api/creditos/productos/LP-PERS-01/simular-preview"),
     ("POST", "/api/creditos/productos/LP-PERS-01/estado"), ("POST", "/api/creditos/productos/LP-PERS-01/nueva-version"),
     ("POST", "/api/creditos/productos/LP-PERS-01/simulaciones"),
     ("DELETE", "/api/creditos/productos/LP-PERS-01/simulaciones/3"),
-    ("POST", "/api/creditos/admin/lineas"),
+    ("POST", "/api/creditos/admin/lineas/12"),
     ("POST", "/api/tesoreria/lotes/12/actualizar"), ("POST", "/api/tesoreria/lotes/12/rechazar"),
 ])
 def test_lo_demas_no_pide_step_up(metodo, ruta):
@@ -150,5 +155,27 @@ def test_la_auditoria_marca_lo_que_paso_sin_2fa_por_la_politica_permitir(client,
 def test_una_escritura_comun_no_lleva_marca(client, permisos, transicion, cola):  # noqa: F811
     permisos(CREDITOS)
     tok, _ = sesion()
-    client.post("/api/creditos/productos", headers={"Authorization": f"Bearer {tok}"}, json={})
+    client.post("/api/creditos/productos/preview", headers={"Authorization": f"Bearer {tok}"}, json={})
     assert eventos(cola)[-1]["descripcion"] == ""
+
+
+def test_reactivar_lo_puede_hacer_un_aprobador_sin_creditos_write(client, permisos, transicion):
+    """Reactivar, como publicar, es acción del aprobador: el gateway la deja pasar con cualquier permiso de
+    Créditos (el módulo exige el rol aprobador), pero siempre con doble factor."""
+    llamadas = permisos({"creditos": ["aprobaciones:aprobar"]})
+    tok, jti = sesion()
+    ruta = "/api/creditos/productos/LP-PERS-01/reactivar"
+    r = client.post(ruta, headers={"Authorization": f"Bearer {tok}"})
+    assert r.status_code == 403 and r.json()["code"] == "step_up_requerido"
+    r = client.post(ruta, headers={"Authorization": f"Bearer {tok}", "X-2FA-Token": step_up(sid=jti)})
+    assert r.status_code == 200 and any(c["url"].endswith(ruta) for c in llamadas.llamadas)
+
+
+def test_la_auditoria_registra_la_creacion_con_doble_factor(client, permisos, transicion, cola):  # noqa: F811
+    permisos(CREDITOS)
+    tok, jti = sesion(user_id=7)
+    client.post("/api/creditos/productos", json={"nombre": "Nueva"},
+                headers={"Authorization": f"Bearer {tok}", "X-2FA-Token": step_up(user_id=7, sid=jti)})
+    e = [x for x in eventos(cola) if x["ruta"] == "/api/creditos/productos"][-1]
+    assert e["estado_http"] == 200 and e["usuario_id"] == 7
+    assert e["descripcion"] == "Autorizado con doble factor (step-up): Crear una línea de crédito"

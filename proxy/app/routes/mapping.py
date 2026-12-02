@@ -24,8 +24,9 @@ def _creditos_rutas() -> list:
         ("POST", base + r"/aprobaciones/pendientes/[^/]+/(aprobar|rechazar)$", url, "creditos:*"),
         # Cambios de estado: mezclan acciones de edición y de aprobación; el módulo las gatea por acción.
         ("POST", base + r"/productos/[^/]+/estado$",                       url, "creditos:*"),
-        # Publicar una línea (antes accion=publicar de /estado): lo gatea el módulo con el rol aprobador.
-        ("POST", base + r"/productos/[^/]+/publicar$",                     url, "creditos:*"),
+        # Publicar y reactivar una línea (antes accion=publicar|reactivar de /estado): rutas propias para el
+        # doble factor; lo gatea el módulo con el rol aprobador.
+        ("POST", base + r"/productos/[^/]+/(publicar|reactivar)$",         url, "creditos:*"),
         ("POST", base + r"/solicitudes/[^/]+/estado$",                     url, "creditos:*"),
         # Catálogos de Configuraciones que usa el armado de productos: sólo lectura (Créditos los trae
         # de Configuraciones; se editan allá, con sus permisos).
