@@ -61,7 +61,7 @@ def test_workflow_completo_cuatro_ojos(client):
     # admin aprueba (distinto usuario) y publica
     r = client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "aprobar"})
     assert r.status_code == 200 and r.json()["estado"] == "APROBADO" and r.json()["aprobadoPor"] == "admin"
-    r = client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "publicar"})
+    r = client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin)
     assert r.status_code == 200 and r.json()["estado"] == "PUBLICADO" and r.json()["publicadoPor"] == "admin"
 
 
@@ -95,7 +95,26 @@ def test_publicar_requiere_aprobado(client):
     pid = p["id"]
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hcred, json={"accion": "revisar"})
     # publicar directo desde EN_REVISION (sin aprobar) => 409
-    assert client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "publicar"}).status_code == 409
+    assert client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin).status_code == 409
+
+
+def test_publicar_solo_por_su_ruta_propia(client):
+    """Step-up: el gateway exige el doble factor para publicar mirando la RUTA (POST /{id}/publicar).
+    /estado con accion=publicar se rechaza: si no, por ahí se salteaba el doble factor."""
+    hcred, hadmin = _auth(client, *CRED), _auth(client)
+    pid = client.post("/api/creditos/productos", headers=hcred, json={"nombre": "PubRuta"}).json()["id"]
+    client.post(f"/api/creditos/productos/{pid}/estado", headers=hcred, json={"accion": "revisar"})
+    assert client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin,
+                       json={"accion": "aprobar"}).status_code == 200
+    r = client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "publicar"})
+    assert r.status_code == 409 and "/publicar" in r.json()["detail"]
+    r = client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin)
+    assert r.status_code == 200, r.text
+    from app.core.database import SessionLocal
+    from app import models_productos as m
+    with SessionLocal() as db:                                  # persistido de verdad
+        prod = db.get(m.PPProducto, pid)
+        assert max(prod.versiones, key=lambda v: v.numero_version).estado == "PUBLICADO"
 
 
 def test_publicar_valida_integridad(client):
@@ -240,7 +259,63 @@ def test_retirar_y_reactivar(client):
     jub = next(p for p in client.get("/api/creditos/productos", headers=h).json()["items"] if p["codigo"] == "LP-JUB-01")
     pid = jub["id"]
     assert client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": "retirar"}).json()["estado"] == "RETIRADO"
-    assert client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": "reactivar"}).json()["estado"] == "PUBLICADO"
+    assert client.post(f"/api/creditos/productos/{pid}/reactivar", headers=h).json()["estado"] == "PUBLICADO"
+    from app.core.database import SessionLocal
+    from app import models_productos as m
+    with SessionLocal() as db:                                  # persistido de verdad
+        v = max(db.get(m.PPProducto, pid).versiones, key=lambda x: x.numero_version)
+        assert v.estado == "PUBLICADO" and v.vigente_hasta is None
+
+
+def test_reactivar_solo_por_su_ruta_propia(client):
+    """Step-up: reactivar vuelve a publicar una versión retirada; el gateway le exige el doble factor por la
+    RUTA (POST /{id}/reactivar). /estado con accion=reactivar se rechaza para que no se saltee."""
+    h, hcred = _auth(client), _auth(client, *CRED)
+    pid = next(p for p in client.get("/api/creditos/productos", headers=h).json()["items"]
+               if p["codigo"] == "LP-JUB-01")["id"]
+    assert client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": "retirar"}).status_code == 200
+    r = client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": "reactivar"})
+    assert r.status_code == 409 and "/reactivar" in r.json()["detail"]
+    assert client.post(f"/api/creditos/productos/{pid}/reactivar", headers=hcred).status_code == 403   # sólo aprobador
+    from app.core.database import SessionLocal
+    from app import models_productos as m
+    with SessionLocal() as db:                                  # sigue retirada
+        assert max(db.get(m.PPProducto, pid).versiones, key=lambda x: x.numero_version).estado == "RETIRADO"
+    assert client.post(f"/api/creditos/productos/{pid}/reactivar", headers=h).json()["estado"] == "PUBLICADO"
+
+
+def test_catalogo_informa_si_el_cuatro_ojos_esta_activo(client):
+    """La pantalla manda a revisión por /estado (sin doble factor: no publica) cuando el cuatro-ojos está
+    activo; publicar-directo (que sí puede publicar) queda para cuando está apagado."""
+    h = _auth(client)
+    assert client.get("/api/creditos/productos", headers=h).json()["cuatroOjos"] is False
+    _activar_wf("LINEA")
+    assert client.get("/api/creditos/productos", headers=h).json()["cuatroOjos"] is True
+
+
+def test_catalogo_sin_configuraciones_no_se_cae(client, monkeypatch):
+    from app.core.configuraciones import ConfiguracionNoDisponible
+    from app.services import workflow as wf
+
+    def _caido(db, objeto):
+        raise ConfiguracionNoDisponible("x")
+    monkeypatch.setattr(wf, "regla", _caido)
+    r = client.get("/api/creditos/productos", headers=_auth(client))
+    assert r.status_code == 200 and r.json()["cuatroOjos"] is None
+
+
+def test_con_cuatro_ojos_publicar_directo_solo_manda_a_revision(client):
+    """Con el cuatro-ojos activo nada publica sin pasar por POST /{id}/publicar (con doble factor): ni
+    publicar-directo ni la aprobación final por /estado."""
+    _activar_wf("LINEA")
+    hcred, hadmin = _auth(client, *CRED), _auth(client)
+    pid = client.post("/api/creditos/productos", headers=hcred, json={"nombre": "CuatroOjosDirecto"}).json()["id"]
+    r = client.post(f"/api/creditos/productos/{pid}/publicar-directo", headers=hcred).json()
+    assert r["needs_approval"] is True and r["producto"]["estado"] == "EN_REVISION"
+    r = client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "aprobar"})
+    assert r.json()["estado"] == "APROBADO"                    # aprobado, todavía NO publicado
+    r = client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin)
+    assert r.json()["estado"] == "PUBLICADO"
 
 
 def test_herencia_deriva_de_padre(client):
@@ -305,7 +380,7 @@ def test_herencia_usa_version_publicada_no_borrador(client):
     client.put(f"/api/creditos/productos/{pid}/config", headers=hcred, json={**padre["cfg"], "tna": 50})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hcred, json={"accion": "revisar"})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "aprobar"})
-    assert client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "publicar"}).json()["estado"] == "PUBLICADO"
+    assert client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin).json()["estado"] == "PUBLICADO"
     hijo = client.post("/api/creditos/productos", headers=hadmin, json={"nombre": "Hija Pub", "padre_id": pid}).json()
     assert hijo["cfg"]["tna"] == 50
     # El padre abre una NUEVA VERSIÓN en borrador y cambia la TNA a 99 (sin publicar)
@@ -328,7 +403,7 @@ def test_version_vigencia_efectiva_a_futuro(client):
     client.put(f"/api/creditos/productos/{pid}/config", headers=hcred, json={**p["cfg"], "tna": 40, "vigenciaDesde": ayer})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hcred, json={"accion": "revisar"})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "aprobar"})
-    client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "publicar"})
+    client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin)
     # v2: TNA 80, vigencia dentro de 30 días (a futuro)
     futuro = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
     nv = client.post(f"/api/creditos/productos/{pid}/nueva-version", headers=hadmin).json()
@@ -336,7 +411,7 @@ def test_version_vigencia_efectiva_a_futuro(client):
     # créditos envía a revisión, admin (distinto) aprueba y publica (cuatro-ojos)
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hcred, json={"accion": "revisar"})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "aprobar"})
-    client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "publicar"})
+    client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin)
     # HOY, la oferta/originación debe usar v1 (TNA 40), no v2 (aún no vigente)
     of = next(x for x in client.get("/api/creditos/contratos/oferta", headers=hadmin).json()["items"] if x["id"] == pid)
     assert of["cfg"]["tna"] == 40, f"esperaba v1 (40) vigente hoy, no v2 futura; got {of['cfg']['tna']}"
@@ -425,7 +500,7 @@ def test_herencia_usa_version_vigente_no_futura_del_padre(client):
     client.put(f"/api/creditos/productos/{pid}/config", headers=hcred, json={**pa["cfg"], "tna": 40})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hcred, json={"accion": "revisar"})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "aprobar"})
-    client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "publicar"})
+    client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin)
     # Hijo hereda del padre.
     hijo = client.post("/api/creditos/productos", headers=hcred, json={"nombre": "Hijo Vig", "padre_id": pid}).json()
     hid = hijo["id"]
@@ -436,7 +511,7 @@ def test_herencia_usa_version_vigente_no_futura_del_padre(client):
     client.put(f"/api/creditos/productos/{pid}/config", headers=hcred, json={**nv["cfg"], "tna": 80, "vigenciaDesde": futuro})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hcred, json={"accion": "revisar"})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "aprobar"})
-    client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "publicar"})
+    client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin)
     # HOY el hijo debe seguir heredando 40 (v1 vigente), no 80 (v2 futura).
     hijo_det = next(x for x in client.get("/api/creditos/productos", headers=hadmin).json()["items"] if x["id"] == hid)
     assert hijo_det["cfg"]["tna"] == 40, f"debe heredar v1 vigente (40), no v2 futura; got {hijo_det['cfg']['tna']}"

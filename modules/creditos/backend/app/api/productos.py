@@ -72,7 +72,7 @@ class ConfigIn(BaseModel):
 
 
 class AccionIn(BaseModel):
-    accion: str  # revisar | publicar | retirar | reactivar
+    accion: str  # revisar | aprobar | rechazar | retirar (publicar/reactivar: POST /{id}/publicar|reactivar)
 
 
 class CrearIn(BaseModel):
@@ -543,7 +543,21 @@ def catalogo(db: Session = Depends(get_db), user: models.Usuario = Depends(get_c
     calc_map = _calc_codigo_por_version(db)
     prods = db.query(m.PPProducto).all()
     items = sorted((_serial(db, p, calc_map) for p in prods), key=lambda x: x["nombre"])
-    return {"items": items, "total": len(items), "permisos": _caps(db, user), "usuario": user.username}
+    return {"items": items, "total": len(items), "permisos": _caps(db, user), "usuario": user.username,
+            "cuatroOjos": _cuatro_ojos(db)}
+
+
+def _cuatro_ojos(db: Session) -> bool | None:
+    """¿Está activa la regla de aprobación LINEA? La pantalla lo usa para mandar a revisión por /estado
+    (sin doble factor: no publica nada) en vez de por publicar-directo. None si Configuraciones no
+    responde: la pantalla sigue por publicar-directo, que decide en el momento."""
+    from app.core.configuraciones import ConfiguracionNoDisponible
+    from app.services import workflow as wf
+    try:
+        r = wf.regla(db, "LINEA")
+    except (ConfiguracionNoDisponible, HTTPException):
+        return None
+    return bool(r and r.activo)
 
 
 @router.get("/_familias")
@@ -1090,11 +1104,19 @@ def borrar(producto_id: str, db: Session = Depends(get_db),
 @router.post("/{producto_id}/estado")
 def cambiar_estado(producto_id: str, data: AccionIn, db: Session = Depends(get_db),
                    user: models.Usuario = Depends(get_current_user)):
+    if data.accion in ("publicar", "reactivar"):
+        # Publicar y reactivar (vuelve a publicar una versión retirada) tienen su propia ruta
+        # (POST /{id}/publicar|reactivar): el gateway les exige el doble factor (step-up) mirando sólo la
+        # ruta. Por /estado no se hacen, así no hay forma de saltearlo.
+        raise HTTPException(409, f"Para {data.accion} usá POST /api/creditos/productos/{{id}}/{data.accion}.")
+    return _cambiar_estado(producto_id, data.accion, db, user)
+
+
+def _cambiar_estado(producto_id: str, acc: str, db: Session, user: models.Usuario):
     prod = db.get(m.PPProducto, producto_id)
     if not prod:
         raise HTTPException(404, "Producto no encontrado")
     v = _ultima(prod)
-    acc = data.accion
     from app.services import workflow as wf
     if acc == "revisar":
         _req_edita(db, user)
@@ -1158,6 +1180,23 @@ def cambiar_estado(producto_id: str, data: AccionIn, db: Session = Depends(get_d
     return _serial(db, prod, _calc_codigo_por_version(db))
 
 
+@router.post("/{producto_id}/publicar")
+def publicar(producto_id: str, db: Session = Depends(get_db),
+             user: models.Usuario = Depends(get_current_user)):
+    """Publica la versión APROBADA de la línea. Ruta propia (no `/estado` con accion=publicar) para que el
+    gateway le exija el doble factor por ruta, igual que a editar (PUT config/disponibilidad/requisitos)
+    y borrar (DELETE)."""
+    return _cambiar_estado(producto_id, "publicar", db, user)
+
+
+@router.post("/{producto_id}/reactivar")
+def reactivar(producto_id: str, db: Session = Depends(get_db),
+              user: models.Usuario = Depends(get_current_user)):
+    """Reactiva la versión RETIRADA (vuelve a publicarse). Ruta propia, como publicar, para que el gateway
+    le exija el doble factor por ruta."""
+    return _cambiar_estado(producto_id, "reactivar", db, user)
+
+
 @router.post("/{producto_id}/publicar-directo")
 def publicar_directo(producto_id: str, db: Session = Depends(get_db),
                      user: models.Usuario = Depends(get_current_user)):
@@ -1171,11 +1210,11 @@ def publicar_directo(producto_id: str, db: Session = Depends(get_db),
     regla = wf.regla(db, "LINEA")
     activo_wf = bool(regla and regla.activo)
     if _ultima(prod).estado == "BORRADOR":
-        cambiar_estado(producto_id, AccionIn(accion="revisar"), db, user)
+        _cambiar_estado(producto_id, "revisar", db, user)
     if activo_wf:   # cuatro-ojos activo → queda EN_REVISION para aprobación de un tercero
         return {"needs_approval": True, "producto": _serial(db, prod, _calc_codigo_por_version(db))}
     if _ultima(prod).estado == "EN_REVISION":
-        cambiar_estado(producto_id, AccionIn(accion="aprobar"), db, user)
+        _cambiar_estado(producto_id, "aprobar", db, user)
     if _ultima(prod).estado == "APROBADO":
-        cambiar_estado(producto_id, AccionIn(accion="publicar"), db, user)
+        _cambiar_estado(producto_id, "publicar", db, user)
     return {"needs_approval": False, "producto": _serial(db, prod, _calc_codigo_por_version(db))}

@@ -103,7 +103,7 @@ describe("LotePage", () => {
     expect(conf).toHaveTextContent("011/99900011122/CC · Cuenta de pagos");
     expect(conf).toHaveTextContent("no se mueve dinero");
     await userEvent.click(within(conf).getByRole("button", { name: "Enviar" }));
-    expect(api.enviarLote).toHaveBeenCalledWith(3, "99900011122");
+    expect(api.enviarLote).toHaveBeenCalledWith(3, "99900011122", "Enviar el lote LOT-2026-00003 a Interbanking");
     expect(await screen.findByText(/se envió en modo simulación/)).toBeInTheDocument();
   });
 
@@ -115,7 +115,7 @@ describe("LotePage", () => {
     await userEvent.selectOptions(select, "46600513539");
     await userEvent.click(screen.getByRole("button", { name: /Enviar por Interbanking/ }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Enviar" }));
-    expect(api.enviarLote).toHaveBeenCalledWith(3, "46600513539");
+    expect(api.enviarLote).toHaveBeenCalledWith(3, "46600513539", "Enviar el lote LOT-2026-00003 a Interbanking");
   });
 
   it("sin cuentas no deja enviar y dice qué configurar", async () => {

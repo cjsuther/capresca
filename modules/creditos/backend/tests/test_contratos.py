@@ -87,7 +87,7 @@ def _publicar_negociable(client):
     client.put(f"/api/creditos/productos/{pid}/config", headers=hc, json={**p["cfg"], "tna": 50, "tnaNegociable": True, "tnaMin": 40, "tnaMax": 60})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hc, json={"accion": "revisar"})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=ha, json={"accion": "aprobar"})
-    client.post(f"/api/creditos/productos/{pid}/estado", headers=ha, json={"accion": "publicar"})
+    client.post(f"/api/creditos/productos/{pid}/publicar", headers=ha)
     return ha, pid
 
 
@@ -189,7 +189,8 @@ def _web_only(client, h):
     r = client.put(f"/api/creditos/productos/{pid}/config", headers=h, json={**det["cfg"], "componentes": comps})
     assert r.status_code == 200, r.text
     for acc in ("revisar", "aprobar", "publicar"):
-        rr = client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": acc})
+        url = f"/api/creditos/productos/{pid}/" + ("publicar" if acc == "publicar" else "estado")
+        rr = client.post(url, headers=h, json={"accion": acc})
         assert rr.status_code == 200, (acc, rr.text)
     return pid
 
@@ -658,7 +659,7 @@ def test_bundle_muestra_version_vigente_no_borrador(client):
     client.put(f"/api/creditos/productos/{pid}/config", headers=hcred, json={**nv["cfg"], "tna": tna_vigente + 40, "vigenciaDesde": futuro})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hcred, json={"accion": "revisar"})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": "aprobar"})
-    client.post(f"/api/creditos/productos/{pid}/estado", headers=h, json={"accion": "publicar"})
+    client.post(f"/api/creditos/productos/{pid}/publicar", headers=h)
     # El bundle debe mostrar la TNA vigente (no la futura)
     bnd = next(x for x in client.get("/api/creditos/contratos/bundles", headers=h).json()["items"] if x["codigo"] == "BND-CAP-01")
     princ = next(mi for mi in bnd["miembros"] if mi["producto"]["codigo"] == "LP-PERS-01")

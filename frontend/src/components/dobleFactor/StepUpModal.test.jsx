@@ -110,6 +110,19 @@ describe("StepUpModal", () => {
     expect(await screen.findByAltText("Código QR para la app autenticadora")).toBeInTheDocument();
   });
 
+  it("enviar un lote a Interbanking sin 2FA: dice qué se bloqueó y ofrece activarlo", async () => {
+    render(<StepUpModal />);
+    const promesa = useStepUpStore.getState().solicitar({
+      code: "2fa_requerido", operacion: "Enviar el lote LOT-2026-00003 a Interbanking",
+      detail: "Para enviar lotes a Interbanking tenés que activar el doble factor.",
+    });
+    promesa.catch(() => {});
+    expect(await screen.findByText("Para enviar lotes a Interbanking tenés que activar el doble factor.")).toBeInTheDocument();
+    expect(screen.getByText("Enviar el lote LOT-2026-00003 a Interbanking")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Código de 6 dígitos")).toBeNull();
+    expect(screen.getByRole("button", { name: "Activar doble factor" })).toBeInTheDocument();
+  });
+
   it("sin 2FA ofrece activarlo y después pide el próximo código", async () => {
     enrolar2fa.mockResolvedValue({ token_id: "t1", qr_png_base64: "QQ==", secret: "JBSWY3DPEHPK3PXP" });
     activar2fa.mockResolvedValue({ access_token: "sesion-2fa", recovery_codes: ["AAAAA-BBBBB"] });

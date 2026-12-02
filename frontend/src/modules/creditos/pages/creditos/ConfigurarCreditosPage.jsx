@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { creditos } from "../../../../api/creditos";
 import { PageHeader, Card, Field, Boton, Alerta, Modal } from "../../components/ui";
 import { Pill } from "../../components/Pill";
@@ -49,6 +49,10 @@ export default function ConfigurarCreditosPage() {
   const [sims, setSims] = useState([]);
   const [simEtiq, setSimEtiq] = useState("");
   const [baseline, setBaseline] = useState(null);
+  // Cuatro-ojos (regla LINEA activa): "Publicar" sólo manda a revisión; publica quien aprueba al final.
+  const [cuatroOjos, setCuatroOjos] = useState(false);
+  // Lo último que devolvió el servidor de cada línea: para saber si hay cambios sin guardar.
+  const guardados = useRef(new Map());
 
   const [nuevoOpen, setNuevoOpen] = useState(false);
   const [familias, setFamilias] = useState([]);
@@ -78,6 +82,8 @@ export default function ConfigurarCreditosPage() {
       setProductos(d.items);
       if (d.permisos) setPermisos(d.permisos);
       if (d.usuario) setUsuario(d.usuario);
+      setCuatroOjos(d.cuatroOjos === true);
+      guardados.current = new Map(d.items.map((p) => [p.id, firma(p)]));
       // Deep-link desde el Inbox de aprobaciones: abre directo la línea a revisar.
       const abrirId = sessionStorage.getItem("configurar_abrir_producto");
       if (abrirId) {
@@ -99,8 +105,10 @@ export default function ConfigurarCreditosPage() {
   const cfg = activo?.cfg || CFG_DEFAULT;
   const comps = activo?.componentes || [];
 
-  const upsert = (p) => setProductos((ps) => (ps.some((x) => x.id === p.id)
-    ? ps.map((x) => (x.id === p.id ? p : x)) : [p, ...ps]));
+  const upsert = (p) => {
+    guardados.current.set(p.id, firma(p));
+    setProductos((ps) => (ps.some((x) => x.id === p.id) ? ps.map((x) => (x.id === p.id ? p : x)) : [p, ...ps]));
+  };
 
   // Editar una condición núcleo rompe su herencia (pasa a "propia").
   const setCfg = (patch) => activo && setProductos((ps) => ps.map((p) => (p.id === activoId
@@ -115,6 +123,12 @@ export default function ConfigurarCreditosPage() {
     ...p.cfg, cfgHeredada: !!p.cfgHeredada,
     componentes: p.componentes.map((c) => ({ codigo: c.codigo, activo: c.activo, config: c.config, heredado: !!c.heredado })),
   });
+  const firma = (p) => JSON.stringify(payload(p));
+  const sinGuardar = (p) => guardados.current.get(p.id) !== firma(p);
+
+  // Lo que ve el usuario en el modal del doble factor: "Publicar la línea de crédito Personal (LP-PERS-01)".
+  const OP_CREAR = "Crear una línea de crédito";
+  const opLinea = (verbo, p) => `${verbo} la línea de crédito ${p?.nombre || ""}${p?.codigo ? ` (${p.codigo})` : ""}`.trim();
 
   const conError = (fn) => async (...args) => {
     setError(""); setOk("");
@@ -129,20 +143,22 @@ export default function ConfigurarCreditosPage() {
     creditos.ppSimListar(p.id).then((d) => setSims(d.items)).catch(() => {});
   }
 
-  const reheredarCfg = conError(async () => upsert(await creditos.ppGuardarConfig(activo.id, payload({ ...activo, cfgHeredada: true }))));
+  const reheredarCfg = conError(async () => upsert(await creditos.ppGuardarConfig(activo.id,
+    payload({ ...activo, cfgHeredada: true }), opLinea("Editar", activo))));
   const reheredarComp = conError(async (cod) => upsert(await creditos.ppGuardarConfig(activo.id,
-    payload({ ...activo, componentes: activo.componentes.map((c) => (c.codigo === cod ? { ...c, heredado: true } : c)) }))));
+    payload({ ...activo, componentes: activo.componentes.map((c) => (c.codigo === cod ? { ...c, heredado: true } : c)) }),
+    opLinea("Editar", activo))));
   const guardarBorrador = conError(async () => {
-    upsert(await creditos.ppGuardarConfig(activo.id, payload(activo)));
+    upsert(await creditos.ppGuardarConfig(activo.id, payload(activo), opLinea("Editar", activo)));
     setOk("Borrador guardado.");
   });
-  const publicar = conError(async () => upsert(await creditos.ppEstado(activo.id, "publicar")));
+  const publicar = conError(async () => upsert(await creditos.ppPublicar(activo.id, opLinea("Publicar", activo))));
   const aprobar = conError(async () => upsert(await creditos.ppEstado(activo.id, "aprobar")));
   const rechazar = conError(async () => upsert(await creditos.ppEstado(activo.id, "rechazar")));
-  const reactivar = conError(async (p) => upsert(await creditos.ppEstado(p.id, "reactivar")));
+  const reactivar = conError(async (p) => upsert(await creditos.ppReactivar(p.id, opLinea("Reactivar", p))));
   const retirar = conError(async (p) => { upsert(await creditos.ppEstado(p.id, "retirar")); setConfirmando(null); });
   const borrar = conError(async (p) => {
-    await creditos.ppBorrar(p.id);
+    await creditos.ppBorrar(p.id, opLinea("Borrar", p));
     const d = await creditos.ppCatalogo();
     setProductos(d.items);
     if (activoId === p.id) { setActivoId(null); setVista("catalogo"); }
@@ -157,31 +173,46 @@ export default function ConfigurarCreditosPage() {
     setSims((xs) => xs.filter((s) => s.id !== id));
   });
   const guardarDisponibilidad = conError(async () => {
-    upsert(await creditos.editarDisponibilidad(activo.id, { activo: true, ...comps.find((c) => c.codigo === sel).config }));
+    upsert(await creditos.editarDisponibilidad(activo.id, { activo: true, ...comps.find((c) => c.codigo === sel).config },
+      opLinea("Editar", activo)));
     setOk("Disponibilidad guardada (canales/segmentos).");
   });
   const guardarRequisitos = conError(async () => {
     const c = comps.find((x) => x.codigo === "REQUIREMENTS");
-    upsert(await creditos.editarRequisitos(activo.id, { activo: c.activo, ...c.config }));
+    upsert(await creditos.editarRequisitos(activo.id, { activo: c.activo, ...c.config }, opLinea("Editar", activo)));
     setOk("Documentación y datos guardados.");
   });
   const crearLinea = conError(async () => {
     const base = { nombre: nuevo.nombre || undefined, familia_id: nuevo.familia_id || undefined };
     if (nuevo.copiar_de && nuevo.heredar) base.padre_id = nuevo.copiar_de;
     else if (nuevo.copiar_de) base.copiar_de = nuevo.copiar_de;
-    const p = await creditos.ppCrear(base);
+    const p = await creditos.ppCrear(base, OP_CREAR);
     setNuevoOpen(false); upsert(p); abrir(p);
   });
   // H-190: duplicar = préstamo NUEVO e independiente (copia de la config), con su ciclo propio.
   const duplicar = conError(async () => {
-    const p = await creditos.ppCrear({ copiar_de: duplicando.id, nombre: nombreCopia });
+    const p = await creditos.ppCrear({ copiar_de: duplicando.id, nombre: nombreCopia }, OP_CREAR);
     setDuplicando(null); upsert(p); abrir(p);
     setOk(`Se creó "${nombreCopia}" como préstamo independiente. Editalo y publicalo.`);
   });
   // Publicar en un paso (revisar→aprobar→publicar si el cuatro-ojos está apagado).
   const publicarCambios = conError(async () => {
-    if (activo.estado === "BORRADOR") await creditos.ppGuardarConfig(activo.id, payload(activo));
-    const r = await creditos.ppPublicarDirecto(activo.id);
+    if (cuatroOjos) {
+      // Cuatro-ojos: esto sólo manda a revisión y el código lo pide la publicación final (POST /publicar,
+      // de quien aprueba). Enviar a revisión va por /estado, sin doble factor; guardar cambios pendientes
+      // es editar la línea y ése sí lo pide. Si la regla se apagó y la pantalla no se enteró, queda en
+      // revisión igual: nada se publica sin código.
+      if (activo.estado === "BORRADOR" && sinGuardar(activo)) {
+        upsert(await creditos.ppGuardarConfig(activo.id, payload(activo), opLinea("Editar", activo)));
+      }
+      if (activo.estado === "BORRADOR") upsert(await creditos.ppEstado(activo.id, "revisar"));
+      setOk("Enviado a revisión: requiere la aprobación de otra persona (cuatro-ojos).");
+      return;
+    }
+    // Un solo código de doble factor alcanza para los dos pasos (el token de step-up dura unos minutos).
+    const op = opLinea("Publicar", activo);
+    if (activo.estado === "BORRADOR") await creditos.ppGuardarConfig(activo.id, payload(activo), op);
+    const r = await creditos.ppPublicarDirecto(activo.id, op);
     if (r.producto) upsert(r.producto);
     setOk(r.needs_approval
       ? "Enviado a revisión: requiere la aprobación de otra persona (cuatro-ojos)."
@@ -543,8 +574,9 @@ export default function ConfigurarCreditosPage() {
                        onSi: () => borrar(activo),
                      })}>Descartar</Boton>
               <Boton disabled={!puedeEditar || errs > 0}
-                     title={errs ? "Resolvé las validaciones antes de publicar" : "Publicar la línea"}
-                     onClick={publicarCambios}>Publicar</Boton>
+                     title={errs ? "Resolvé las validaciones antes de publicar"
+                       : cuatroOjos ? "Cuatro-ojos: la publica quien la aprueba" : "Publicar la línea"}
+                     onClick={publicarCambios}>{cuatroOjos ? "Enviar a revisión" : "Publicar"}</Boton>
             </>
           )}
           {activo.estado === "EN_REVISION" && (

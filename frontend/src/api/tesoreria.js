@@ -12,7 +12,9 @@ export const incluirPago = (id, pid) => data(api.post(`${B}/${id}/pagos/${pid}/i
 export const aprobarLote = (id) => data(api.post(`${B}/${id}/aprobar`));
 export const rechazarLote = (id, motivo) => data(api.post(`${B}/${id}/rechazar`, { motivo }));
 export const cuentasOrigen = () => data(api.get(`${B}/cuentas-origen`));
-export const enviarLote = (id, cuentaOrigen) => data(api.post(`${B}/${id}/enviar`, { cuenta_origen: cuentaOrigen || null }));
+// `operacion`: lo que muestra el modal del doble factor ("Enviar el lote N a Interbanking").
+export const enviarLote = (id, cuentaOrigen, operacion) =>
+  data(api.post(`${B}/${id}/enviar`, { cuenta_origen: cuentaOrigen || null }, operacion ? { operacion } : undefined));
 export const actualizarLote = (id) => data(api.post(`${B}/${id}/actualizar`));
 export const reintentarPago = (id, pid) => data(api.post(`${B}/${id}/pagos/${pid}/reintentar`));
 export const reintentarFallidos = (id) => data(api.post(`${B}/${id}/reintentar-fallidos`));

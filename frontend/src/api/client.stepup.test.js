@@ -92,6 +92,29 @@ describe("step-up en el cliente HTTP", () => {
     expect(srv.pedidos.slice(2).every((p) => p.headers["X-2FA-Token"] === "su-3")).toBe(true);
   });
 
+  it("el modal muestra lo que se autoriza si la pantalla lo dice (`operacion` en la config)", async () => {
+    srv = servidor([{ status: 403, data: { code: "step_up_requerido", operacion: "Enviar un lote a Interbanking", detail: "x" } },
+                    { status: 200, data: { estado: "ENVIADO" } }]);
+    const op = api.post("/tesoreria/lotes/3/enviar", {}, { operacion: "Enviar el lote LOT-2026-00003 a Interbanking" });
+    await waitFor(() => expect(useStepUpStore.getState().pedido).not.toBeNull());
+    expect(useStepUpStore.getState().pedido.operacion).toBe("Enviar el lote LOT-2026-00003 a Interbanking");
+    useStepUpStore.getState().completar("su-4", 300);
+    await op;
+    expect(srv.pedidos[1].headers["X-2FA-Token"]).toBe("su-4");
+  });
+
+  it("sin 2FA (líneas de crédito): el modal recibe el mensaje del gateway para activarlo y no repite", async () => {
+    const detail = "Para crear, publicar, reactivar, editar o borrar líneas de crédito tenés que activar el doble factor.";
+    srv = servidor([{ status: 403, data: { code: "2fa_requerido", operacion: "Publicar una línea de crédito", detail } }]);
+    const op = api.post("/creditos/productos/p1/publicar", {}, { operacion: "Publicar la línea de crédito Personal (CP-1)" });
+    await waitFor(() => expect(useStepUpStore.getState().pedido).not.toBeNull());
+    const pedido = useStepUpStore.getState().pedido;
+    expect(pedido).toMatchObject({ code: "2fa_requerido", detail, operacion: "Publicar la línea de crédito Personal (CP-1)" });
+    useStepUpStore.getState().cancelar();                       // "Ahora no"
+    await expect(op).rejects.toMatchObject({ response: { status: 403 } });
+    expect(srv.pedidos).toHaveLength(1);
+  });
+
   it("un 403 común (sin permiso) no abre el modal", async () => {
     srv = servidor([{ status: 403, data: { detail: "Acceso denegado" } }]);
     await expect(api.post("/x")).rejects.toMatchObject({ response: { status: 403 } });

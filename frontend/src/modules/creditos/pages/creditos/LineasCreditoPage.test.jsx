@@ -51,7 +51,8 @@ describe("Líneas de crédito", () => {
     await u.click(screen.getByRole("button", { name: "Crear línea" }));
 
     await waitFor(() => expect(creditos.crearLinea).toHaveBeenCalledWith(
-      expect.objectContaining({ nombre: "NUEVA LINEA", tna: "72", tipo_calculo: "2" })));
+      expect.objectContaining({ nombre: "NUEVA LINEA", tna: "72", tipo_calculo: "2" }),
+      "Crear una línea de crédito"));                              // texto del modal del doble factor
     expect(creditos.adminLineas).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(screen.getByLabelText("Nombre")).toHaveValue(""));
   });
@@ -69,7 +70,8 @@ describe("Líneas de crédito", () => {
     await u.click(screen.getByRole("button", { name: "Guardar cambios" }));
 
     await waitFor(() => expect(creditos.editarLinea).toHaveBeenCalledWith(12,
-      expect.objectContaining({ nombre: "PERSONAL", por_afecta: "35" })));
+      expect.objectContaining({ nombre: "PERSONAL", por_afecta: "35" }),
+      "Editar la línea de crédito PERSONAL"));            // texto del modal del doble factor
     expect(creditos.editarLinea.mock.calls[0][1].id).toBeUndefined();   // el id no viaja en el cuerpo
   });
 
