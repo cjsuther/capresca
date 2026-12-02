@@ -867,7 +867,8 @@ def _publicar_con_canales(client, hb, nombre, canales, cfg=None, **extra):
     av["config"] = {**(av["config"] or {}), "canales": canales, **extra}
     assert client.put(f"/api/creditos/productos/{pid}/config", headers=hb, json={**det["cfg"], "componentes": comps}).status_code == 200
     for acc in ("revisar", "aprobar", "publicar"):
-        assert client.post(f"/api/creditos/productos/{pid}/estado", headers=hb, json={"accion": acc}).status_code == 200
+        url = f"/api/creditos/productos/{pid}/" + ("publicar" if acc == "publicar" else "estado")
+        assert client.post(url, headers=hb, json={"accion": acc}).status_code == 200
     return pid
 
 
@@ -911,7 +912,8 @@ def test_portal_no_muestra_sin_disponibilidad(client):
              for c in det["componentes"] if c["codigo"] != "AVAILABILITY"]   # sin availability
     client.put(f"/api/creditos/productos/{pid}/config", headers=hb, json={**det["cfg"], "componentes": comps})
     for acc in ("revisar", "aprobar", "publicar"):
-        assert client.post(f"/api/creditos/productos/{pid}/estado", headers=hb, json={"accion": acc}).status_code == 200
+        url = f"/api/creditos/productos/{pid}/" + ("publicar" if acc == "publicar" else "estado")
+        assert client.post(url, headers=hb, json={"accion": acc}).status_code == 200
 
     ids = {p["id"] for p in client.get("/api/creditos/portal/productos", headers=hp).json()}
     assert pid not in ids   # sin disponibilidad configurada → NO se ofrece por el portal

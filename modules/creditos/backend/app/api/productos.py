@@ -72,7 +72,7 @@ class ConfigIn(BaseModel):
 
 
 class AccionIn(BaseModel):
-    accion: str  # revisar | publicar | retirar | reactivar
+    accion: str  # revisar | aprobar | rechazar | retirar | reactivar (publicar: POST /{id}/publicar)
 
 
 class CrearIn(BaseModel):
@@ -1090,11 +1090,18 @@ def borrar(producto_id: str, db: Session = Depends(get_db),
 @router.post("/{producto_id}/estado")
 def cambiar_estado(producto_id: str, data: AccionIn, db: Session = Depends(get_db),
                    user: models.Usuario = Depends(get_current_user)):
+    if data.accion == "publicar":
+        # Publicar tiene su propia ruta (POST /{id}/publicar): el gateway le exige el doble factor
+        # (step-up) mirando sólo la ruta. Por /estado no se publica, así no hay forma de saltearlo.
+        raise HTTPException(409, "Para publicar usá POST /api/creditos/productos/{id}/publicar.")
+    return _cambiar_estado(producto_id, data.accion, db, user)
+
+
+def _cambiar_estado(producto_id: str, acc: str, db: Session, user: models.Usuario):
     prod = db.get(m.PPProducto, producto_id)
     if not prod:
         raise HTTPException(404, "Producto no encontrado")
     v = _ultima(prod)
-    acc = data.accion
     from app.services import workflow as wf
     if acc == "revisar":
         _req_edita(db, user)
@@ -1158,6 +1165,15 @@ def cambiar_estado(producto_id: str, data: AccionIn, db: Session = Depends(get_d
     return _serial(db, prod, _calc_codigo_por_version(db))
 
 
+@router.post("/{producto_id}/publicar")
+def publicar(producto_id: str, db: Session = Depends(get_db),
+             user: models.Usuario = Depends(get_current_user)):
+    """Publica la versión APROBADA de la línea. Ruta propia (no `/estado` con accion=publicar) para que el
+    gateway le exija el doble factor por ruta, igual que a editar (PUT config/disponibilidad/requisitos)
+    y borrar (DELETE)."""
+    return _cambiar_estado(producto_id, "publicar", db, user)
+
+
 @router.post("/{producto_id}/publicar-directo")
 def publicar_directo(producto_id: str, db: Session = Depends(get_db),
                      user: models.Usuario = Depends(get_current_user)):
@@ -1171,11 +1187,11 @@ def publicar_directo(producto_id: str, db: Session = Depends(get_db),
     regla = wf.regla(db, "LINEA")
     activo_wf = bool(regla and regla.activo)
     if _ultima(prod).estado == "BORRADOR":
-        cambiar_estado(producto_id, AccionIn(accion="revisar"), db, user)
+        _cambiar_estado(producto_id, "revisar", db, user)
     if activo_wf:   # cuatro-ojos activo → queda EN_REVISION para aprobación de un tercero
         return {"needs_approval": True, "producto": _serial(db, prod, _calc_codigo_por_version(db))}
     if _ultima(prod).estado == "EN_REVISION":
-        cambiar_estado(producto_id, AccionIn(accion="aprobar"), db, user)
+        _cambiar_estado(producto_id, "aprobar", db, user)
     if _ultima(prod).estado == "APROBADO":
-        cambiar_estado(producto_id, AccionIn(accion="publicar"), db, user)
+        _cambiar_estado(producto_id, "publicar", db, user)
     return {"needs_approval": False, "producto": _serial(db, prod, _calc_codigo_por_version(db))}

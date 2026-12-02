@@ -310,7 +310,7 @@ def _crear_linea_publicada(client, hcred, hadmin, sistema, nombre, tna=48):
     assert r.status_code == 200, r.text
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hcred, json={"accion": "revisar"})
     client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "aprobar"})
-    pub = client.post(f"/api/creditos/productos/{pid}/estado", headers=hadmin, json={"accion": "publicar"})
+    pub = client.post(f"/api/creditos/productos/{pid}/publicar", headers=hadmin)
     assert pub.status_code == 200 and pub.json()["estado"] == "PUBLICADO", pub.text
     return pid
 
