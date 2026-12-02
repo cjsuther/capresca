@@ -136,19 +136,26 @@ class AuthMiddleware(BaseHTTPMiddleware):
         request.state.permissions = permissions
         return await call_next(request)
 
-    @staticmethod
-    def _step_up(request: Request, path: str, payload: dict) -> Optional[JSONResponse]:
+    @classmethod
+    def _step_up(cls, request: Request, path: str, payload: dict) -> Optional[JSONResponse]:
         regla = regla_step_up(request.method, path)
-        if regla is None or step_up_valido(request.headers.get("x-2fa-token", ""), payload):
+        if regla is None:
             return None
         operacion = describir(regla, request.method, path)
+        if step_up_valido(request.headers.get("x-2fa-token", ""), payload):
+            # Para la auditoría del gateway (routes/proxy.py): quién la autorizó es el usuario de la sesión.
+            request.state.step_up = f"Autorizado con doble factor (step-up): {operacion}"
+            return None
         tiene_2fa = "otp" in (payload.get("amr") or [])
         if not tiene_2fa:
             # La marca de la regla manda (Seguridad: siempre "bloquear"); si no tiene, la de la transición.
             politica = (regla.sin_2fa or settings.tokenserver_stepup_sin_2fa).strip().lower()
             if politica == "permitir":
+                request.state.step_up = f"Sin doble factor (TOKENSERVER_STEPUP_SIN_2FA=permitir): {operacion}"
                 return None
             logger.warning("Step-up sin 2FA bloqueado user_id=%s %s %s", payload.get("sub"), request.method, path)
+            cls._auditar_rechazo(request, path, int(payload["sub"]), payload.get("username", ""),
+                                 descripcion=f"Bloqueado: exige doble factor y el usuario no lo tiene ({operacion})")
             detalle = regla.mensaje_sin_2fa or (
                 f"{operacion}: esta operación exige doble factor. Activalo desde tu menú → Doble factor.")
             return JSONResponse(status_code=403, content={
@@ -158,7 +165,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
             "code": "step_up_requerido", "operacion": operacion})
 
     @staticmethod
-    def _auditar_rechazo(request: Request, path: str, user_id: int, username: str, permiso: str = "") -> None:
+    def _auditar_rechazo(request: Request, path: str, user_id: int, username: str, permiso: str = "",
+                         descripcion: str = "") -> None:
         """Un intento de modificar algo sin permiso también es auditable (no llega al router)."""
         if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
             return
@@ -169,7 +177,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             "ip": (fwd or (request.client.host if request.client else ""))[:64],
             "modulo": partes[1] if len(partes) > 1 else "", "metodo": request.method, "ruta": path,
             "estado_http": 403, "exito": False, "origen": "GATEWAY",
-            "descripcion": f"Acceso denegado{f' (falta {permiso})' if permiso else ''}",
+            "descripcion": (descripcion or f"Acceso denegado{f' (falta {permiso})' if permiso else ''}")[:300],
         })
 
     def _decode_token(self, token: str) -> Optional[dict]:

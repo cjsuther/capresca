@@ -15,7 +15,12 @@ Sin token válido, el gateway responde 403 con un `code` que el frontend reconoc
 
 Qué pasa con quien NO tiene 2FA lo decide cada regla (`sin_2fa`): "bloquear", "permitir", o None =
 lo que diga `TOKENSERVER_STEPUP_SIN_2FA` (la transición: hoy "permitir"). El módulo de SEGURIDAD
-bloquea siempre: nadie cambia usuarios, roles, grupos, permisos ni contraseñas sin doble factor.
+bloquea siempre: nadie cambia usuarios, roles, grupos, permisos ni contraseñas sin doble factor. Lo
+mismo publicar/editar/borrar líneas de crédito y enviar lotes a Interbanking (STEP_UP_SIEMPRE_2FA).
+
+Auditoría: el evento del gateway de cada operación que pasó por una regla deja en `descripcion` si se
+autorizó con doble factor (step-up) o si pasó sin 2FA por la política "permitir"; el usuario es quien
+la autorizó (el token de step-up sólo vale para su propia sesión).
 
 Para sumar una operación: agregá (método, regex, descripción) a STEP_UP_RUTAS. La regex es sobre la ruta
 completa (/api/...) y se evalúa con `re.match`; la descripción es lo que ve el usuario en el modal.
@@ -74,9 +79,9 @@ DESCRIPCIONES_SEGURIDAD: list[tuple[str, str, str]] = [
 # Resto de los módulos: (método, regex de la ruta, qué se está por hacer). Sin 2FA rige
 # TOKENSERVER_STEPUP_SIN_2FA.
 STEP_UP_RUTAS: list[tuple[str, str, str]] = [
-    # ── Tesorería: lotes de pago (mueven plata) ──
+    # ── Tesorería: lotes de pago (mueven plata). Enviar el lote a Interbanking: REGLAS_SIEMPRE_2FA. ──
     ("POST",   r"^/api/tesoreria/lotes/\d+/aprobar$",                 "Aprobar un lote de pagos"),
-    ("POST",   r"^/api/tesoreria/lotes/\d+/(enviar|reintentar-fallidos)$", "Enviar pagos al banco"),
+    ("POST",   r"^/api/tesoreria/lotes/\d+/reintentar-fallidos$",     "Reintentar los pagos fallidos de un lote"),
     ("POST",   r"^/api/tesoreria/lotes/\d+/pagos/\d+/(reintentar|resolver)$", "Reintentar o resolver un pago"),
     ("POST",   r"^/api/tesoreria/ordenes-pago/\d+/anular$",           "Anular una orden de pago"),
 
@@ -131,7 +136,31 @@ SIN_STEP_UP: list[tuple[str, str]] = [
     ("DELETE", r"^/api/configuraciones/workflow/versiones/\d+$"),
 ]
 
+# ── Operaciones que, como Seguridad, SIEMPRE exigen doble factor: sin 2FA se bloquean aunque
+#    TOKENSERVER_STEPUP_SIN_2FA diga "permitir" (decisión de negocio: líneas de crédito y envío a
+#    Interbanking no se hacen sin 2FA). (método, regex, descripción, mensaje para quien no tiene 2FA).
+#    Líneas de crédito = catálogo de Configurar Créditos (/productos) y la pantalla heredada
+#    (/admin/lineas). Publicar tiene ruta propia en Créditos (POST /productos/{id}/publicar): /estado
+#    con accion=publicar se rechaza allá, así no se puede saltear esta regla. ──
+MENSAJE_LINEAS_SIN_2FA = ("Para publicar, editar o borrar líneas de crédito tenés que activar el doble factor.")
+MENSAJE_INTERBANKING_SIN_2FA = "Para enviar lotes a Interbanking tenés que activar el doble factor."
+STEP_UP_SIEMPRE_2FA: list[tuple[str, str, str, str]] = [
+    ("POST",   r"^/api/creditos/productos/[^/]+/(publicar|publicar-directo)$",
+     "Publicar una línea de crédito", MENSAJE_LINEAS_SIN_2FA),
+    ("PUT",    r"^/api/creditos/productos/[^/]+/(config|disponibilidad|requisitos)$",
+     "Editar una línea de crédito", MENSAJE_LINEAS_SIN_2FA),
+    ("DELETE", r"^/api/creditos/productos/[^/]+$",
+     "Borrar una línea de crédito", MENSAJE_LINEAS_SIN_2FA),
+    ("PUT",    r"^/api/creditos/admin/lineas/\d+$",
+     "Editar una línea de crédito", MENSAJE_LINEAS_SIN_2FA),
+    ("POST",   r"^/api/tesoreria/lotes/\d+/enviar$",
+     "Enviar un lote a Interbanking", MENSAJE_INTERBANKING_SIN_2FA),
+]
+
 REGLAS: list[Regla] = [REGLA_SEGURIDAD] + [
+    Regla(metodos=frozenset({m}), regex=re.compile(rx), descripcion=desc, sin_2fa="bloquear", mensaje_sin_2fa=msg)
+    for m, rx, desc, msg in STEP_UP_SIEMPRE_2FA
+] + [
     Regla(metodos=frozenset({m}), regex=re.compile(rx), descripcion=desc) for m, rx, desc in STEP_UP_RUTAS
 ]
 _EXCEPCIONES = [re.compile(rx) for rx in EXCEPCIONES]

@@ -49,6 +49,8 @@ def _auditar(request: Request, full_path: str, body: bytes, status: int, request
         "modulo": modulo, "operacion": "ACCESO" if es_login else None,
         "metodo": request.method, "ruta": full_path, "estado_http": status,
         "origen": "GATEWAY", "request_id": request_id,
+        # Operación sensible: si se autorizó con doble factor o pasó sin él (middleware/auth.py::_step_up).
+        "descripcion": (getattr(request.state, "step_up", "") or "")[:300],
     })
 
 
